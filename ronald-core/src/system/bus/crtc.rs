@@ -187,6 +187,16 @@ where
     impl_: I,
 }
 
+impl<I> CrtController<I>
+where
+    I: CrtControllerImpl,
+{
+    fn display_start_address(&self) -> u16 {
+        ((self.registers[Register::R12DisplayStartAddressHigh] as u16) << 8)
+            + self.registers[Register::R13DisplayStartAddressLow] as u16
+    }
+}
+
 impl<I> Snapshottable for CrtController<I>
 where
     I: CrtControllerImpl,
@@ -675,11 +685,7 @@ mod common {
             && crtc.c4_character_row_counter == 0
             && crtc.c9_scan_line_counter == 0
         {
-            let display_start_address =
-                ((crtc.registers[Register::R12DisplayStartAddressHigh] as u16) << 8)
-                    + crtc.registers[Register::R13DisplayStartAddressLow] as u16;
-
-            crtc.video_memory_address_initial = display_start_address;
+            crtc.video_memory_address_initial = crtc.display_start_address();
         }
 
         if crtc.c0_horizontal_counter == 0 {
@@ -818,8 +824,7 @@ impl CrtControllerImpl for Type1 {
 
         if crtc.c0_horizontal_counter == 0 {
             crtc.video_memory_address = if crtc.c4_character_row_counter == 0 {
-                ((crtc.registers[Register::R12DisplayStartAddressHigh] as u16) << 8)
-                    + crtc.registers[Register::R13DisplayStartAddressLow] as u16
+                crtc.display_start_address()
             } else {
                 crtc.video_memory_address_initial
             };
@@ -850,26 +855,26 @@ impl CrtControllerImpl for Type2 {
     fn update_video_memory_address(crtc: &mut CrtController<Self>) {
         crtc.video_memory_address += 1;
 
-        if crtc.c0_horizontal_counter == crtc.registers[Register::R1HorizontalDisplayed]
-            && crtc.c9_scan_line_counter == crtc.registers[Register::R9MaximumRasterAddress]
-        {
-            crtc.video_memory_address_initial =
-                if crtc.c4_character_row_counter == crtc.registers[Register::R4VerticalTotal] {
-                    let display_start_address =
-                        ((crtc.registers[Register::R12DisplayStartAddressHigh] as u16) << 8)
-                            + crtc.registers[Register::R13DisplayStartAddressLow] as u16;
+        if crtc.c0_horizontal_counter == crtc.registers[Register::R1HorizontalDisplayed] {
+            // The last-line state is latched at C0=0, *after* the C0=R1 evaluation. So with R1=0 we
+            // still see the previous line's state: true iff the counters have just wrapped to a new frame.
+            let is_last_line = if crtc.registers[Register::R1HorizontalDisplayed] == 0 {
+                crtc.c4_character_row_counter == 0 && crtc.c9_scan_line_counter == 0
+            } else {
+                crtc.c4_character_row_counter == crtc.registers[Register::R4VerticalTotal]
+                    && crtc.c9_scan_line_counter == crtc.registers[Register::R9MaximumRasterAddress]
+            };
 
-                    let video_memory_address_initial =
-                        crtc.video_memory_address_initial & display_start_address;
+            if is_last_line {
+                crtc.video_memory_address_initial &= crtc.display_start_address();
 
-                    if crtc.registers[Register::R1HorizontalDisplayed] == 0 {
-                        video_memory_address_initial
-                    } else {
-                        video_memory_address_initial | display_start_address
-                    }
-                } else {
-                    crtc.video_memory_address
-                };
+                if crtc.registers[Register::R1HorizontalDisplayed] != 0 {
+                    crtc.video_memory_address_initial |= crtc.display_start_address();
+                }
+            } else if crtc.c9_scan_line_counter == crtc.registers[Register::R9MaximumRasterAddress]
+            {
+                crtc.video_memory_address_initial = crtc.video_memory_address;
+            }
         }
 
         if crtc.c0_horizontal_counter == 0 {
