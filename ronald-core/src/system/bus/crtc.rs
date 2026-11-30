@@ -377,8 +377,8 @@ where
 
     fn read_horizontal_sync(&self) -> bool {
         // TODO: what happens before registers are initialized?
-        let sync_start = self.registers[Register::R2HorizontalSyncPosition];
-        let sync_end = self.registers[Register::R2HorizontalSyncPosition] + I::hsync_width(self);
+        let sync_start = I::hsync_start(self);
+        let sync_end = sync_start + I::hsync_width(self);
         self.c0_horizontal_counter >= sync_start && self.c0_horizontal_counter < sync_end
         // this results in NO sync if the horizontal sync width is 0
     }
@@ -519,6 +519,10 @@ trait CrtControllerImpl: Default {
     }
 
     fn hsync_width(crtc: &CrtController<Self>) -> u8;
+
+    fn hsync_start(crtc: &CrtController<Self>) -> u8 {
+        common::hsync_start(crtc)
+    }
 
     fn vsync_length(crtc: &CrtController<Self>) -> u8;
 
@@ -691,6 +695,13 @@ mod common {
         if crtc.c0_horizontal_counter == 0 {
             crtc.video_memory_address = crtc.video_memory_address_initial;
         }
+    }
+
+    pub(super) fn hsync_start<I>(crtc: &CrtController<I>) -> u8
+    where
+        I: CrtControllerImpl,
+    {
+        crtc.registers[Register::R2HorizontalSyncPosition]
     }
 }
 
@@ -932,13 +943,11 @@ impl CrtControllerImpl for Type4 {
             status1 |= 0x01 << 2;
         }
 
-        if !(crtc.c0_horizontal_counter == crtc.registers[Register::R2HorizontalSyncPosition]) {
+        if !(crtc.c0_horizontal_counter == Self::hsync_start(crtc)) {
             status1 |= 0x01 << 3;
         }
 
-        if !(crtc.c0_horizontal_counter
-            == crtc.registers[Register::R2HorizontalSyncPosition] + Self::hsync_width(crtc))
-        {
+        if !(crtc.c0_horizontal_counter == Self::hsync_start(crtc) + Self::hsync_width(crtc)) {
             status1 |= 0x01 << 4;
         }
 
@@ -1047,6 +1056,11 @@ impl CrtControllerImpl for Type4 {
         } else {
             crtc.registers[Register::R3HorizontalAndVerticalSyncWidths] & 0x0f
         }
+    }
+
+    fn hsync_start(crtc: &CrtController<Self>) -> u8 {
+        // TODO: should the add be wrapping?
+        crtc.registers[Register::R2HorizontalSyncPosition].wrapping_add(1)
     }
 
     fn vsync_length(crtc: &CrtController<Self>) -> u8 {
