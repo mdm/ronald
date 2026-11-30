@@ -3,17 +3,61 @@ use crate::system::clock::MasterClock;
 use super::*;
 
 #[test]
-#[ignore]
 fn test_type_012_hsync_output_starts_when_c0_reaches_r2() {
     // ACCC 6.1.2, 14.7.1, 15.1: HSYNC starts on C0=R2.
-    todo!()
+
+    for crtc in &mut crtcs!(Type0, Type1, Type2) {
+        let mut clock = MasterClock::default();
+
+        for (register, value) in CPC_DEFAULTS {
+            crtc.write_byte(0xbc00, *register);
+            crtc.write_byte(0xbd00, *value);
+        }
+
+        loop {
+            assert!(!crtc.read_horizontal_sync());
+
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if dispatch!(crtc, crtc => crtc.c0_horizontal_counter == crtc.registers[Register::R2HorizontalSyncPosition])
+            {
+                break;
+            }
+        }
+
+        assert!(crtc.read_horizontal_sync());
+    }
 }
 
 #[test]
-#[ignore]
 fn test_type_4_hsync_output_starts_one_character_after_c0_reaches_r2() {
     // ACCC 13.1, 15.1, 27.6.5: the ASIC delays HSYNC to match the displayed character (C0=R2+1 of the CRTC).
-    todo!()
+
+    let mut crtc = CrtController::<Type4>::default();
+    let mut clock = MasterClock::default();
+
+    for (register, value) in CPC_DEFAULTS {
+        crtc.write_byte(0xbc00, *register);
+        crtc.write_byte(0xbd00, *value);
+    }
+
+    loop {
+        assert!(!crtc.read_horizontal_sync());
+
+        crtc.step(clock.current());
+        clock.step(16);
+
+        dbg!(
+            crtc.c0_horizontal_counter,
+            crtc.registers[Register::R2HorizontalSyncPosition]
+        );
+        if crtc.c0_horizontal_counter == crtc.registers[Register::R2HorizontalSyncPosition] + 1 {
+            break;
+        }
+    }
+
+    assert!(crtc.read_horizontal_sync());
 }
 
 #[test]
