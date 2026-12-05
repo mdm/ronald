@@ -124,8 +124,12 @@ impl SoundGenerator {
         self.chip_clock_now += 1;
 
         if let Some(sample_rate) = audio.get_sample_rate() {
-            if self.psg.is_none() {
-                self.psg = Some(psg::PSG::new(1_000_000_f64, sample_rate as u32).unwrap());
+            if self.psg.is_none()
+                && let Ok(mut psg) = psg::PSG::new(1_000_000_f64, sample_rate as u32)
+            {
+                // The CPC uses an AY-3-8912, which has the AY-3-8910's 16-level DAC.
+                psg.set_chip_type(psg::ChipType::AY);
+                self.psg = Some(psg);
             }
 
             if self.chip_clock_now as f32 >= sample_rate {
