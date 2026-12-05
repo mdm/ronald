@@ -474,7 +474,8 @@ impl Default for MemoryCpc6128 {
 
 impl MemRead for MemoryCpc6128 {
     fn read_byte(&self, address: usize) -> u8 {
-        if self.extended_ram_config == 0 {
+        // The Gate Array always reads from base RAM (as in RAM config 0)
+        if self.extended_ram_config == 0 || self.memory.ram_read_forced {
             return self.memory.read_byte(address);
         }
 
@@ -487,7 +488,7 @@ impl MemRead for MemoryCpc6128 {
     }
 
     fn read_word(&self, address: usize) -> u16 {
-        if self.extended_ram_config == 0 {
+        if self.extended_ram_config == 0 || self.memory.ram_read_forced {
             return self.memory.read_word(address);
         }
 
@@ -747,6 +748,21 @@ mod tests {
         memory.set_extended_ram_config(0, config);
 
         memory
+    }
+
+    #[test]
+    fn test_forced_base_ram_read_ignores_extended_ram_config() {
+        for config in 0..8 {
+            let mut memory = marked_memory(config);
+            memory.enable_lower_rom(true);
+            memory.enable_upper_rom(true);
+            memory.force_base_ram_read(true);
+
+            assert_eq!(memory.read_byte(0x0000), 0xb0, "config {config}");
+            assert_eq!(memory.read_byte(0x4000), 0xb1, "config {config}");
+            assert_eq!(memory.read_byte(0x8000), 0xb2, "config {config}");
+            assert_eq!(memory.read_byte(0xc000), 0xb3, "config {config}");
+        }
     }
 
     #[test]
