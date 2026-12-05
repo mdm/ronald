@@ -466,6 +466,10 @@ impl Instruction {
                 Operand::Register16(cpu::Register16::SP),
                 Operand::Register16(cpu::Register16::HL),
             ) => 2,
+            Instruction::Ld(
+                Operand::Register16(cpu::Register16::SP),
+                Operand::Register16(cpu::Register16::IX | cpu::Register16::IY),
+            ) => 3,
             Instruction::Ld(_, _) => {
                 log::error!("No timing for {self}");
                 unimplemented!()
@@ -1420,13 +1424,18 @@ impl AlgorithmicDecoder {
                     1 => match opcode_p {
                         0 => Instruction::Ret(JumpTest::Unconditional),
                         1 => Instruction::Exx,
-                        2 => Instruction::Jp(
-                            JumpTest::Unconditional,
-                            Operand::RegisterIndirect(cpu::Register16::HL),
-                        ), // TODO: decode Jp (IX) as well
+                        2 => {
+                            let target = match self.decode_register_pair(opcode_p, false) {
+                                Operand::Register16(register) => {
+                                    Operand::RegisterIndirect(register)
+                                }
+                                _ => unreachable!(),
+                            };
+                            Instruction::Jp(JumpTest::Unconditional, target)
+                        }
                         3 => Instruction::Ld(
                             Operand::Register16(cpu::Register16::SP),
-                            Operand::Register16(cpu::Register16::HL),
+                            self.decode_register_pair(2, false),
                         ),
                         _ => unreachable!(),
                     },
@@ -1663,5 +1672,32 @@ impl Decoder for TestDecoder {
             // Return NOP if we run out of instructions
             (Instruction::Nop, address + 1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::memory::Ram;
+
+    fn decode(bytes: &[u8]) -> (String, usize) {
+        let memory = Ram::from_bytes(0x10, bytes, 0);
+        let mut decoder = AlgorithmicDecoder::default();
+        let (instruction, next_address) = decoder.decode(&memory, 0);
+        (instruction.to_string(), next_address)
+    }
+
+    #[test]
+    fn test_decode_jp_indirect() {
+        assert_eq!(decode(&[0xe9]), ("jp (hl)".to_string(), 1));
+        assert_eq!(decode(&[0xdd, 0xe9]), ("jp (ix)".to_string(), 2));
+        assert_eq!(decode(&[0xfd, 0xe9]), ("jp (iy)".to_string(), 2));
+    }
+
+    #[test]
+    fn test_decode_ld_sp() {
+        assert_eq!(decode(&[0xf9]), ("ld sp,hl".to_string(), 1));
+        assert_eq!(decode(&[0xdd, 0xf9]), ("ld sp,ix".to_string(), 2));
+        assert_eq!(decode(&[0xfd, 0xf9]), ("ld sp,iy".to_string(), 2));
     }
 }
