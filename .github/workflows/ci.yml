@@ -18,7 +18,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --verbose --all --check
       - name: Install dependencies
-        run: sudo apt install -y libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - name: Cache
         uses: actions/cache@v4
         with:
