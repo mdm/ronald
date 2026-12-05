@@ -205,8 +205,12 @@ where
         Ok(())
     }
 
-    pub fn map_keys(&mut self, input: &egui::InputState, mut callback: impl FnMut(KeyEvent)) {
-        for host_event in &input.raw.events {
+    pub fn map_keys<'e>(
+        &mut self,
+        events: impl IntoIterator<Item = &'e egui::Event>,
+        mut callback: impl FnMut(KeyEvent),
+    ) {
+        for host_event in events {
             if let egui::Event::Key {
                 physical_key: Some(physical_key),
                 pressed,
@@ -656,7 +660,7 @@ mod tests {
         let press_input = create_input_state_with_key(egui::Key::Q, egui::Modifiers::NONE, true);
 
         let mut received_key = None;
-        mapper.map_keys(&press_input, |event| {
+        mapper.map_keys(&press_input.raw.events, |event| {
             if let KeyEvent::Pressed(key) = event {
                 received_key = Some(key.to_string());
             }
@@ -676,7 +680,7 @@ mod tests {
         let press_input = create_input_state_with_key(egui::Key::Q, egui::Modifiers::SHIFT, true);
 
         let mut received_keys = Vec::new();
-        mapper.map_keys(&press_input, |event| {
+        mapper.map_keys(&press_input.raw.events, |event| {
             if let KeyEvent::Pressed(key) = event {
                 received_keys.push(key.to_string());
             }
@@ -706,7 +710,7 @@ mod tests {
         let press_input = create_input_state_with_key(egui::Key::Q, egui::Modifiers::NONE, true);
 
         let mut received_key = None;
-        mapper.map_keys(&press_input, |event| {
+        mapper.map_keys(&press_input.raw.events, |event| {
             if let KeyEvent::Pressed(key) = event {
                 received_key = Some(key.to_string());
             }
@@ -734,7 +738,7 @@ mod tests {
         let press_input = create_input_state_with_key(egui::Key::Q, egui::Modifiers::SHIFT, true);
 
         let mut event_received = false;
-        mapper.map_keys(&press_input, |_| {
+        mapper.map_keys(&press_input.raw.events, |_| {
             event_received = true;
         });
         // Should receive no events since the entire binding was removed
@@ -761,7 +765,7 @@ mod tests {
         let press_input = create_input_state_with_key(egui::Key::Q, egui::Modifiers::NONE, true);
 
         let mut event_received = false;
-        mapper.map_keys(&press_input, |_| {
+        mapper.map_keys(&press_input.raw.events, |_| {
             event_received = true;
         });
         assert!(!event_received);
@@ -778,7 +782,7 @@ mod tests {
         let input_state = create_input_state_with_key(egui::Key::Q, egui::Modifiers::NONE, true);
 
         let mut received_key = None;
-        mapper.map_keys(&input_state, |event| match event {
+        mapper.map_keys(&input_state.raw.events, |event| match event {
             KeyEvent::Pressed(key) => received_key = Some(("Pressed", key.to_string())),
             KeyEvent::Released(key) => received_key = Some(("Released", key.to_string())),
         });
@@ -795,13 +799,13 @@ mod tests {
 
         // First press the key to track it
         let press_input = create_input_state_with_key(egui::Key::Q, egui::Modifiers::NONE, true);
-        mapper.map_keys(&press_input, |_| {}); // Just to track the key as pressed
+        mapper.map_keys(&press_input.raw.events, |_| {}); // Just to track the key as pressed
 
         // Now release the key
         let release_input = create_input_state_with_key(egui::Key::Q, egui::Modifiers::NONE, false);
 
         let mut received_key = None;
-        mapper.map_keys(&release_input, |event| match event {
+        mapper.map_keys(&release_input.raw.events, |event| match event {
             KeyEvent::Pressed(key) => received_key = Some(("Pressed", key.to_string())),
             KeyEvent::Released(key) => received_key = Some(("Released", key.to_string())),
         });
@@ -823,7 +827,7 @@ mod tests {
         let input_state = create_input_state_with_key(egui::Key::Q, egui::Modifiers::NONE, true);
 
         let mut received_keys = Vec::new();
-        mapper.map_keys(&input_state, |event| match event {
+        mapper.map_keys(&input_state.raw.events, |event| match event {
             KeyEvent::Pressed(key) => received_keys.push(("Pressed", key.to_string())),
             KeyEvent::Released(key) => received_keys.push(("Released", key.to_string())),
         });
@@ -859,7 +863,7 @@ mod tests {
         let press_w_input = create_input_state_with_key(egui::Key::W, egui::Modifiers::NONE, true);
 
         let mut received_key = None;
-        mapper.map_keys(&press_w_input, |event| {
+        mapper.map_keys(&press_w_input.raw.events, |event| {
             if let KeyEvent::Pressed(key) = event {
                 received_key = Some(key.to_string());
             }
@@ -870,7 +874,7 @@ mod tests {
         let press_q_input = create_input_state_with_key(egui::Key::Q, egui::Modifiers::NONE, true);
 
         let mut received_key = None;
-        mapper.map_keys(&press_q_input, |event| {
+        mapper.map_keys(&press_q_input.raw.events, |event| {
             if let KeyEvent::Pressed(key) = event {
                 received_key = Some(key.to_string());
             }
@@ -903,7 +907,7 @@ mod tests {
         let press_input = create_input_state_with_key(egui::Key::Q, egui::Modifiers::NONE, true);
 
         let mut received_key = None;
-        mapper.map_keys(&press_input, |event| {
+        mapper.map_keys(&press_input.raw.events, |event| {
             if let KeyEvent::Pressed(key) = event {
                 received_key = Some(key.to_string());
             }

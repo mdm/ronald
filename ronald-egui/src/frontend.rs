@@ -15,6 +15,8 @@ use ronald_core::{
     system::{DiskDrives, SystemConfig, instruction::DecodedInstruction},
 };
 
+#[cfg(target_arch = "wasm32")]
+use crate::frontend::virtual_keyboard::{DeleteListener, TextInput};
 use crate::utils::sync::{Shared, SharedExt, shared};
 use crate::{
     debug::Debugger,
@@ -28,6 +30,8 @@ use crate::{
 mod audio;
 mod stats;
 mod video;
+#[cfg(any(target_arch = "wasm32", test))]
+mod virtual_keyboard;
 
 pub struct Frontend {
     initialized: bool,
@@ -44,6 +48,12 @@ pub struct Frontend {
     picked_file_disk_b: Shared<Option<File>>,
     picked_file_tape: Shared<Option<File>>,
     dropped_files: Vec<File>,
+    #[cfg(target_arch = "wasm32")]
+    text_input: TextInput,
+    #[cfg(target_arch = "wasm32")]
+    delete_listener: Option<DeleteListener>,
+    #[cfg(target_arch = "wasm32")]
+    virtual_keyboard: bool,
 }
 
 impl Frontend {
@@ -73,6 +83,12 @@ impl Frontend {
             picked_file_disk_b: shared(None),
             picked_file_tape: shared(None),
             dropped_files: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            text_input: TextInput::default(),
+            #[cfg(target_arch = "wasm32")]
+            delete_listener: None,
+            #[cfg(target_arch = "wasm32")]
+            virtual_keyboard: false,
         }
     }
 
@@ -141,8 +157,7 @@ impl Frontend {
         workbench: bool,
         can_interact: bool,
         key_mapper: &mut KeyMapper<K>,
-    ) -> egui::Response
-    where
+    ) where
         K: KeyMapStore,
     {
         self.can_interact = if workbench {
@@ -153,6 +168,19 @@ impl Frontend {
             // Emulator only mode
             can_interact && self.dropped_files.is_empty()
         };
+
+        // Mobile platforms have no physical keyboard, so we request the on-screen keyboard and
+        // translate the text it produces into key strokes.
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.virtual_keyboard = matches!(
+                ui.ctx().os(),
+                egui::os::OperatingSystem::Android | egui::os::OperatingSystem::IOS
+            );
+            if self.virtual_keyboard && self.delete_listener.is_none() {
+                self.delete_listener = DeleteListener::attach();
+            }
+        }
 
         if !ui.egui_wants_keyboard_input() {
             ui.input(|input| self.handle_input(input, key_mapper));
@@ -170,16 +198,49 @@ impl Frontend {
             self.pause();
         }
 
+        #[cfg(target_arch = "wasm32")]
+        if !self.paused {
+            self.text_input.update(&mut self.driver);
+        }
+
         self.step_emulation();
-        self.draw_framebuffer(ui, size, workbench)
+        #[cfg_attr(not(target_arch = "wasm32"), expect(unused_variables))]
+        let framebuffer = self.draw_framebuffer(ui, size, workbench);
+
+        #[cfg(target_arch = "wasm32")]
+        if self.virtual_keyboard && !self.paused {
+            ui.ctx().output_mut(|o| {
+                o.ime = Some(egui::output::IMEOutput {
+                    rect: framebuffer.interact_rect,
+                    cursor_rect: framebuffer.interact_rect,
+                });
+            });
+        }
     }
 
     fn handle_input<K>(&mut self, input: &egui::InputState, key_mapper: &mut KeyMapper<K>)
     where
         K: KeyMapStore,
     {
+        // Deletions from the virtual keyboard are counted even when we can't interact, so they
+        // don't pile up until we can.
+        #[cfg(target_arch = "wasm32")]
+        let dom_deletes = self
+            .delete_listener
+            .as_ref()
+            .map_or(0, DeleteListener::take);
+
         if self.can_interact {
-            key_mapper.map_keys(input, |event| match event {
+            #[cfg(target_arch = "wasm32")]
+            let claimed = {
+                let virtual_keyboard = self.virtual_keyboard;
+                move |event: &egui::Event| virtual_keyboard && TextInput::claims(event)
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let claimed = |_: &egui::Event| false;
+
+            let events = input.raw.events.iter().filter(|event| !claimed(event));
+            key_mapper.map_keys(events, |event| match event {
                 KeyEvent::Pressed(key) => {
                     self.driver.press_key(key);
                 }
@@ -187,6 +248,14 @@ impl Frontend {
                     self.driver.release_key(key);
                 }
             });
+
+            #[cfg(target_arch = "wasm32")]
+            if self.virtual_keyboard {
+                for event in &input.raw.events {
+                    self.text_input.handle_event(event);
+                }
+                self.text_input.end_frame(dom_deletes);
+            }
         }
 
         for dropped_file in input.raw.dropped_files.iter() {
