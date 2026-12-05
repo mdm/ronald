@@ -37,6 +37,7 @@ pub struct Amstrad40007 {
     hold_interrupt: bool,
     selected_pen: usize,
     pen_colors: [u8; 17], // 16 colors + border
+    latched_character: Option<[u8; 2]>,
     master_clock: MasterClockTick,
 }
 
@@ -91,7 +92,7 @@ impl Amstrad40007 {
     }
 
     fn write_to_screen(
-        &self,
+        &mut self,
         crtc: &impl crtc::CrtControllerInterface,
         memory: &mut (impl MemRead + MemManage),
         screen: &mut screen::Screen,
@@ -101,25 +102,34 @@ impl Amstrad40007 {
             screen.trigger_vsync(video);
         }
 
+        let displayed = self.latched_character;
+        self.latched_character = if crtc.read_display_enabled() {
+            memory.force_base_ram_read(true);
+            let address = crtc.read_address();
+            let character = [memory.read_byte(address), memory.read_byte(address + 1)];
+            memory.force_base_ram_read(false);
+
+            Some(character)
+        } else {
+            None // border
+        };
+
         if crtc.read_horizontal_sync() || crtc.read_vertical_sync() {
             // TODO: use modified hsync/vsync durations (see http://www.cpcwiki.eu/index.php?title=CRTC#HSYNC_and_VSYNC)
             screen.write(&[20; 16]); // black
             return;
         }
 
-        if !crtc.read_display_enabled() {
+        let Some(character) = displayed else {
             screen.write(&[self.pen_colors[0x10]; 16]); // border
             return;
-        }
+        };
 
         // Both bytes are decoded into one 16-pixel batch, so the screen only
         // does its gun arithmetic once per gate array step.
         let mut colors = [0; 16];
-        memory.force_base_ram_read(true);
-        for offset in 0..2 {
-            let address = crtc.read_address() + offset;
-            let packed = memory.read_byte(address) as usize;
-            let colors = &mut colors[offset * 8..][..8];
+        for (packed, colors) in character.iter().zip(colors.as_chunks_mut::<8>().0) {
+            let packed = *packed as usize;
             match self.current_screen_mode {
                 0 => {
                     for (index, color) in colors.iter_mut().enumerate() {
@@ -139,7 +149,6 @@ impl Amstrad40007 {
                 _ => unimplemented!(),
             }
         }
-        memory.force_base_ram_read(false);
 
         screen.write(&colors);
     }
