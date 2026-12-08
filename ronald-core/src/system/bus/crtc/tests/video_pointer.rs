@@ -695,7 +695,7 @@ fn test_type_1_r1_above_r0_repeats_last_latched_row_after_first_row() {
 fn test_type_1_r1_raised_above_r0_exactly_at_c0_equal_r1_skips_latch() {
     // ACCC 17.4.2: an R1 update landing exactly on C0=R1 cancels that C0=R1 event; one character later it still latches.
 
-    // TODO: with better accuracy the register write should be scheduled at exactly C0=R1,
+    // TODO: with better accuracy the register write should be scheduled at exactly C0=R1 (R1.JIT),
     // not C0=R1-1. See timing diagrams at the end of ACCC 17.4.2.
     for (write_at_c0, expected_latched_row) in [(40 - 1, 0x3000 + 40), (40, 0x3000 + 2 * 40)] {
         let mut crtc = CrtController::<Type1>::default();

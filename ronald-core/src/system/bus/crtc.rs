@@ -178,6 +178,7 @@ where
     master_clock: MasterClockTick,
     frame: usize,
     previous_hsync: bool,
+    active_hsync_characters: u8,
     previous_vsync: bool,
     active_vsync_scanlines: u8,
     previous_display_enabled: bool,
@@ -278,6 +279,15 @@ where
             self.c4_character_row_counter = 0;
         }
 
+        if self.active_hsync_characters > 0 {
+            self.active_hsync_characters += 1;
+            if self.active_hsync_characters > I::hsync_width(self) {
+                self.active_hsync_characters = 0;
+            }
+        } else if I::hsync_width(self) > 0 && self.c0_horizontal_counter == I::hsync_start(self) {
+            self.active_hsync_characters = 1;
+        }
+
         if self.c0_horizontal_counter == 0 {
             if self.active_vsync_scanlines > 0 {
                 self.active_vsync_scanlines += 1;
@@ -376,11 +386,7 @@ where
     }
 
     fn read_horizontal_sync(&self) -> bool {
-        // TODO: what happens before registers are initialized?
-        let sync_start = I::hsync_start(self);
-        let sync_end = sync_start + I::hsync_width(self);
-        self.c0_horizontal_counter >= sync_start && self.c0_horizontal_counter < sync_end
-        // this results in NO sync if the horizontal sync width is 0
+        self.active_hsync_characters != 0
     }
 
     fn read_vertical_sync(&self) -> bool {

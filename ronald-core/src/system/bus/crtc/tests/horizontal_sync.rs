@@ -134,17 +134,75 @@ fn test_type_24_hsync_width_zero_produces_sixteen_character_hsync() {
 }
 
 #[test]
-#[ignore]
 fn test_type_all_hsync_can_continue_past_end_of_line() {
     // ACCC 15.4.2, 15.4.3: with R0=63, R2=50, R3=15, the HSYNC continues after C0 wraps to 0.
-    todo!()
+
+    for crtc in &mut crtcs!(All) {
+        let mut clock = MasterClock::default();
+
+        for (register, value) in CPC_DEFAULTS
+            .iter()
+            .chain([(0, 63), (2, 50), (3, 0x0f)].iter())
+        {
+            crtc.write_byte(0xbc00, *register);
+            crtc.write_byte(0xbd00, *value);
+        }
+
+        loop {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if dispatch!(crtc, crtc => crtc.c0_horizontal_counter == 0) {
+                assert!(crtc.read_horizontal_sync());
+            }
+
+            if dispatch!(crtc, crtc => crtc.c0_horizontal_counter ==0 && crtc.c4_character_row_counter == 0 && crtc.c9_scan_line_counter ==0)
+            {
+                break;
+            }
+        }
+    }
 }
 
 #[test]
-#[ignore]
 fn test_type_all_r3_increase_during_hsync_extends_hsync() {
     // ACCC 14.5: changing R3l while C3l counts changes the HSYNC length.
-    todo!()
+
+    for crtc in &mut crtcs!(All) {
+        let mut clock = MasterClock::default();
+
+        for (register, value) in CPC_DEFAULTS.iter().chain([(3, 8)].iter()) {
+            crtc.write_byte(0xbc00, *register);
+            crtc.write_byte(0xbd00, *value);
+        }
+
+        loop {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if crtc.read_horizontal_sync() {
+                break;
+            }
+        }
+
+        crtc.write_byte(0xbc00, 3);
+        crtc.write_byte(0xbd00, 128 + 15);
+
+        let mut hsync_width = 1;
+
+        loop {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if !crtc.read_horizontal_sync() {
+                break;
+            }
+
+            hsync_width += 1;
+        }
+
+        assert_eq!(hsync_width, 15);
+    }
 }
 
 #[test]
