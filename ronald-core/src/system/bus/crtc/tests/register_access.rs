@@ -642,8 +642,8 @@ fn test_type_4_status_1_bits_3_and_4_are_cleared_at_hsync_start_and_end() {
     }
 
     assert!(samples.windows(2).all(|window| {
-        let (_, before) = window[0];
-        let (status1, condition) = window[1];
+        let (status1, before) = window[0];
+        let (_, condition) = window[1];
 
         match (before, condition) {
             (false, true) => status1 & (0x01 << 3) == 0 && status1 & (0x01 << 4) != 0,

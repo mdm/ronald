@@ -161,7 +161,7 @@ impl From<u16> for Function {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CrtController<I>
 where
@@ -258,6 +258,8 @@ where
         // the border_r6_condition at the right time.
         self.master_clock = master_clock;
 
+        I::update_hsync_output(self);
+
         let horizontal_counter_was = self.c0_horizontal_counter;
         let scan_line_was = self.c9_scan_line_counter;
         let character_row_was = self.c4_character_row_counter;
@@ -281,10 +283,19 @@ where
 
         if self.active_hsync_characters > 0 {
             self.active_hsync_characters += 1;
-            if self.active_hsync_characters > I::hsync_width(self) {
+            if self.active_hsync_characters > 16 {
+                if I::hsync_width(self) == 16 {
+                    self.active_hsync_characters = 0;
+                } else {
+                    self.active_hsync_characters = 1;
+                }
+            }
+            if self.active_hsync_characters == I::hsync_width(self) + 1 {
                 self.active_hsync_characters = 0;
             }
-        } else if I::hsync_width(self) > 0 && self.c0_horizontal_counter == I::hsync_start(self) {
+        } else if I::hsync_width(self) > 0
+            && self.c0_horizontal_counter == self.registers[Register::R2HorizontalSyncPosition]
+        {
             self.active_hsync_characters = 1;
         }
 
@@ -386,7 +397,7 @@ where
     }
 
     fn read_horizontal_sync(&self) -> bool {
-        self.active_hsync_characters != 0
+        I::read_horizontal_sync(self)
     }
 
     fn read_vertical_sync(&self) -> bool {
@@ -417,7 +428,7 @@ macro_rules! dispatch_mut {
     };
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 enum AnyCrtControllerInner {
     Type0(CrtController<Type0>),
     Type1(CrtController<Type1>),
@@ -425,7 +436,7 @@ enum AnyCrtControllerInner {
     Type4(CrtController<Type4>),
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AnyCrtController {
     inner: AnyCrtControllerInner,
 }
@@ -526,8 +537,12 @@ trait CrtControllerImpl: Default {
 
     fn hsync_width(crtc: &CrtController<Self>) -> u8;
 
-    fn hsync_start(crtc: &CrtController<Self>) -> u8 {
-        common::hsync_start(crtc)
+    fn update_hsync_output(_crtc: &mut CrtController<Self>) {
+        // Default implementation does nothing: the HSYNC output is not delayed
+    }
+
+    fn read_horizontal_sync(crtc: &CrtController<Self>) -> bool {
+        common::read_horizontal_sync(crtc)
     }
 
     fn vsync_length(crtc: &CrtController<Self>) -> u8;
@@ -703,15 +718,15 @@ mod common {
         }
     }
 
-    pub(super) fn hsync_start<I>(crtc: &CrtController<I>) -> u8
+    pub(super) fn read_horizontal_sync<I>(crtc: &CrtController<I>) -> bool
     where
         I: CrtControllerImpl,
     {
-        crtc.registers[Register::R2HorizontalSyncPosition]
+        crtc.active_hsync_characters != 0
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct Type0 {}
 
 impl Type0 {
@@ -748,7 +763,7 @@ impl CrtControllerImpl for Type0 {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct Type1 {
     border_cancellable: bool,
     border_r6_status: bool,
@@ -762,6 +777,17 @@ impl CrtControllerImpl for Type1 {
         };
 
         common::read_register(crtc)
+    }
+
+    fn write_register(crtc: &mut CrtController<Self>, value: u8) {
+        if value & 0x0f == 0
+            && let Ok(Register::R3HorizontalAndVerticalSyncWidths) =
+                Self::resolve_selected_register_write(crtc)
+        {
+            crtc.active_hsync_characters = 0;
+        }
+
+        common::write_register(crtc, value);
     }
 
     fn read_status(crtc: &CrtController<Self>) -> u8 {
@@ -849,7 +875,7 @@ impl CrtControllerImpl for Type1 {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct Type2 {}
 
 impl CrtControllerImpl for Type2 {
@@ -900,8 +926,10 @@ impl CrtControllerImpl for Type2 {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct Type4 {}
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Type4 {
+    hsync_output: bool,
+}
 
 impl Type4 {
     const fn generate_read_masks() -> [u8; 18] {
@@ -949,11 +977,17 @@ impl CrtControllerImpl for Type4 {
             status1 |= 0x01 << 2;
         }
 
-        if !(crtc.c0_horizontal_counter == Self::hsync_start(crtc)) {
+        // TODO: HSYNC is delayed on type 4. So this triggers 1 us early. Verify correctness.
+        if !(crtc.c0_horizontal_counter == crtc.registers[Register::R2HorizontalSyncPosition]) {
             status1 |= 0x01 << 3;
         }
 
-        if !(crtc.c0_horizontal_counter == Self::hsync_start(crtc) + Self::hsync_width(crtc)) {
+        // TODO: HSYNC is delayed on type 4. So this triggers 1 us early. Verify correctness.
+        // TODO: verify the add should be wrapping
+        if !(crtc.c0_horizontal_counter
+            == crtc.registers[Register::R2HorizontalSyncPosition]
+                .wrapping_add(Self::hsync_width(crtc)))
+        {
             status1 |= 0x01 << 4;
         }
 
@@ -1064,9 +1098,12 @@ impl CrtControllerImpl for Type4 {
         }
     }
 
-    fn hsync_start(crtc: &CrtController<Self>) -> u8 {
-        // TODO: should the add be wrapping?
-        crtc.registers[Register::R2HorizontalSyncPosition].wrapping_add(1)
+    fn update_hsync_output(crtc: &mut CrtController<Self>) {
+        crtc.impl_.hsync_output = crtc.active_hsync_characters != 0;
+    }
+
+    fn read_horizontal_sync(crtc: &CrtController<Self>) -> bool {
+        crtc.impl_.hsync_output
     }
 
     fn vsync_length(crtc: &CrtController<Self>) -> u8 {
