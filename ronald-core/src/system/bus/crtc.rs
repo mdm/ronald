@@ -500,6 +500,7 @@ impl CrtControllerInterface for AnyCrtController {
 
 trait CrtControllerImpl: Default {
     const READ_MASKS: [u8; 18] = common::generate_read_masks();
+    const WRITE_MASKS: [u8; 18] = common::generate_write_masks();
 
     fn select_register(crtc: &mut CrtController<Self>, register: u8) {
         common::select_register(crtc, register)
@@ -555,11 +556,32 @@ mod common {
 
     pub(super) const fn generate_read_masks() -> [u8; 18] {
         let mut masks = [0x00; 18];
-        masks[14] = 0x3f; // Register::CursorAddressHigh
-        masks[15] = 0xff; // Register::CursorAddressLow
+        masks[14] = 0x3f; // Register::R14CursorAddressHigh
+        masks[15] = 0xff; // Register::R15CursorAddressLow
 
-        masks[16] = 0x3f; // Register::LightPenAddressHigh
-        masks[17] = 0xff; // Register::LightPenAddressLow
+        masks[16] = 0x3f; // Register::R16LightPenAddressHigh
+        masks[17] = 0xff; // Register::R17LightPenAddressLow
+
+        masks
+    }
+
+    pub(super) const fn generate_write_masks() -> [u8; 18] {
+        let mut masks = [0x00; 18];
+        masks[0] = 0xff; // Register::R0HorizontalTotal
+        masks[1] = 0xff; // Register::R1HorizontalDisplayed
+        masks[2] = 0xff; // Register::R2HorizontalSyncPosition
+
+        masks[4] = 0x7f; // Register::R4VerticalTotal
+        masks[5] = 0x1f; // Register::R5VerticalTotalAdjust
+        masks[6] = 0x7f; // Register::R6VerticalDisplayed
+        masks[7] = 0x7f; // Register::R7VerticalSyncPosition
+
+        masks[9] = 0x1f; // Register::R9MaximumRasterAddress
+
+        masks[12] = 0x3f; // Register::R12DisplayStartAddressHigh
+        masks[13] = 0xff; // Register::R13DisplayStartAddressLow
+        masks[14] = 0x3f; // Register::R14CursorAddressHigh
+        masks[15] = 0xff; // Register::R15CursorAddressLow
 
         masks
     }
@@ -618,42 +640,22 @@ mod common {
 
         if matches!(
             register,
-            Register::R16LightPenAddressHigh | Register::R17LightPenAddressLow
+            Register::R16LightPenAddressHigh
+                | Register::R17LightPenAddressLow
+                | Register::Unused
+                | Register::R31Dummy
         ) {
             return;
         }
 
+        let masked = value & I::WRITE_MASKS[usize::from(register)];
         let was = crtc.registers[register];
-
-        let truncated = match register {
-            Register::R0HorizontalTotal => value,
-            Register::R1HorizontalDisplayed => value,
-            Register::R2HorizontalSyncPosition => value,
-            Register::R3HorizontalAndVerticalSyncWidths => value,
-            Register::R4VerticalTotal => value & 0x7f,
-            Register::R5VerticalTotalAdjust => value & 0x1f,
-            Register::R6VerticalDisplayed => value & 0x7f,
-            Register::R7VerticalSyncPosition => value & 0x7f,
-            Register::R8InterlaceAndSkew => value,
-            Register::R9MaximumRasterAddress => value & 0x1f,
-            Register::R10CursorStartRaster => value,
-            Register::R11CursorEndRaster => value,
-            Register::R12DisplayStartAddressHigh => value,
-            Register::R13DisplayStartAddressLow => value,
-            Register::R14CursorAddressHigh => value,
-            Register::R15CursorAddressLow => value,
-            Register::R16LightPenAddressHigh => value,
-            Register::R17LightPenAddressLow => value,
-            Register::Unused => value,
-            Register::R31Dummy => value,
-        };
-
-        crtc.registers[register] = truncated;
+        crtc.registers[register] = masked;
 
         crtc.emit_debug_event(
             CrtcDebugEvent::RegisterWritten {
                 register,
-                is: truncated,
+                is: masked,
                 was,
             },
             crtc.master_clock,
@@ -732,15 +734,28 @@ struct Type0 {}
 impl Type0 {
     const fn generate_read_masks() -> [u8; 18] {
         let mut masks = common::generate_read_masks();
-        masks[12] = 0x3f; // Register::DisplayStartAddressHigh
-        masks[13] = 0xff; // Register::DisplayStartAddressLow
+        masks[12] = 0x3f; // Register::R12DisplayStartAddressHigh
+        masks[13] = 0xff; // Register::R13DisplayStartAddressLow
+
+        masks
+    }
+
+    const fn generate_write_masks() -> [u8; 18] {
+        let mut masks = common::generate_write_masks();
+        masks[3] = 0xff; // Register::R3HorizontalAndVerticalSyncWidths
+
+        masks[8] = 0xf3; // Register::R8InterlaceAndSkew
+
+        masks[10] = 0x7f; // Register::R10CursorStartRaster
+        masks[11] = 0x1f; // Register::R11CursorEndRaster
 
         masks
     }
 }
 
 impl CrtControllerImpl for Type0 {
-    const READ_MASKS: [u8; 18] = Type0::generate_read_masks();
+    const READ_MASKS: [u8; 18] = Self::generate_read_masks();
+    const WRITE_MASKS: [u8; 18] = Self::generate_write_masks();
 
     fn update_border_r6_condition(crtc: &mut CrtController<Self>) {
         common::update_border_r6_condition_type_02(crtc);
@@ -770,7 +785,23 @@ struct Type1 {
     light_pen_status: bool,
 }
 
+impl Type1 {
+    const fn generate_write_masks() -> [u8; 18] {
+        let mut masks = common::generate_write_masks();
+        masks[3] = 0x0f; // Register::R3HorizontalAndVerticalSyncWidths
+
+        masks[8] = 0x03; // Register::R8InterlaceAndSkew
+
+        masks[10] = 0x7f; // Register::R10CursorStartRaster
+        masks[11] = 0x1f; // Register::R11CursorEndRaster
+
+        masks
+    }
+}
+
 impl CrtControllerImpl for Type1 {
+    const WRITE_MASKS: [u8; 18] = Self::generate_write_masks();
+
     fn read_register(crtc: &CrtController<Self>) -> u8 {
         if let Ok(Register::R31Dummy) = Self::resolve_selected_register_read(crtc) {
             return 0xff;
@@ -780,7 +811,7 @@ impl CrtControllerImpl for Type1 {
     }
 
     fn write_register(crtc: &mut CrtController<Self>, value: u8) {
-        if value & 0x0f == 0
+        if value & Self::WRITE_MASKS[3] == 0
             && let Ok(Register::R3HorizontalAndVerticalSyncWidths) =
                 Self::resolve_selected_register_write(crtc)
         {
@@ -878,7 +909,23 @@ impl CrtControllerImpl for Type1 {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Type2 {}
 
+impl Type2 {
+    const fn generate_write_masks() -> [u8; 18] {
+        let mut masks = common::generate_write_masks();
+        masks[3] = 0x0f; // Register::R3HorizontalAndVerticalSyncWidths
+
+        masks[8] = 0x03; // Register::R8InterlaceAndSkew
+
+        masks[10] = 0x7f; // Register::R10CursorStartRaster
+        masks[11] = 0x1f; // Register::R11CursorEndRaster
+
+        masks
+    }
+}
+
 impl CrtControllerImpl for Type2 {
+    const WRITE_MASKS: [u8; 18] = Self::generate_write_masks();
+
     fn update_border_r6_condition(crtc: &mut CrtController<Self>) {
         common::update_border_r6_condition_type_02(crtc);
     }
@@ -941,10 +988,23 @@ impl Type4 {
 
         masks
     }
+
+    const fn generate_write_masks() -> [u8; 18] {
+        let mut masks = common::generate_write_masks();
+        masks[3] = 0xff; // Register::R3HorizontalAndVerticalSyncWidths
+
+        masks[8] = 0xf3; // Register::R8InterlaceAndSkew
+
+        masks[10] = 0xff; // Register::R10CursorStartRaster; swallowed
+        masks[11] = 0xff; // Register::R11CursorEndRaster; swallowed
+
+        masks
+    }
 }
 
 impl CrtControllerImpl for Type4 {
-    const READ_MASKS: [u8; 18] = Type4::generate_read_masks();
+    const READ_MASKS: [u8; 18] = Self::generate_read_masks();
+    const WRITE_MASKS: [u8; 18] = Self::generate_write_masks();
 
     fn resolve_selected_register_read(
         crtc: &CrtController<Self>,

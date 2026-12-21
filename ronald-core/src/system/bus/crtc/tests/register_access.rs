@@ -37,7 +37,7 @@ fn test_type_all_register_select_for_writes_ignores_upper_three_bits() {
             }
 
             crtc.write_byte(0xbc00, register);
-            crtc.write_byte(0xbd00, 0xff);
+            crtc.write_byte(0xbd00, 0x01);
 
             let value = dispatch!(crtc, crtc => crtc.registers.0[usize::from(register) & 0x1f]);
 

@@ -457,13 +457,13 @@ fn test_type_024_r12_r13_update_mid_frame_takes_effect_on_next_frame() {
             crtc.step(clock.current());
             clock.step(16);
 
-            for (register, value) in [(12, 0xbe), (13, 0xef)].iter() {
+            for (register, value) in [(12, 0x12), (13, 0x34)].iter() {
                 crtc.write_byte(0xbc00, *register);
                 crtc.write_byte(0xbd00, *value);
             }
 
             assert_eq!(
-                dispatch!(crtc, crtc => crtc.video_memory_address == 0xbeef),
+                dispatch!(crtc, crtc => crtc.video_memory_address == 0x1234),
                 dispatch!(crtc, crtc => crtc.c0_horizontal_counter == 0
                         && crtc.c4_character_row_counter == 0
                         && crtc.c9_scan_line_counter == 0),
@@ -503,7 +503,7 @@ fn test_type_014_r12_r13_update_just_before_frame_start_is_used_for_new_frame() 
             }
         }
 
-        for (register, value) in [(12, 0xbe), (13, 0xef)].iter() {
+        for (register, value) in [(12, 0x12), (13, 0x34)].iter() {
             crtc.write_byte(0xbc00, *register);
             crtc.write_byte(0xbd00, *value);
         }
@@ -511,7 +511,7 @@ fn test_type_014_r12_r13_update_just_before_frame_start_is_used_for_new_frame() 
         crtc.step(clock.current());
         clock.step(16);
 
-        assert!(dispatch!(crtc, crtc => crtc.video_memory_address == 0xbeef));
+        assert!(dispatch!(crtc, crtc => crtc.video_memory_address == 0x1234));
     }
 }
 
@@ -524,7 +524,7 @@ fn test_type_014_r1_above_r0_still_starts_frame_at_r12_r13() {
 
         for (register, value) in CPC_DEFAULTS
             .iter()
-            .chain([(1, 64), (12, 0xbe), (13, 0xef)].iter())
+            .chain([(1, 64), (12, 0x12), (13, 0x34)].iter())
         {
             crtc.write_byte(0xbc00, *register);
             crtc.write_byte(0xbd00, *value);
@@ -545,7 +545,7 @@ fn test_type_014_r1_above_r0_still_starts_frame_at_r12_r13() {
         crtc.step(clock.current());
         clock.step(16);
 
-        assert!(dispatch!(crtc, crtc => crtc.video_memory_address == 0xbeef));
+        assert!(dispatch!(crtc, crtc => crtc.video_memory_address == 0x1234));
     }
 }
 
@@ -654,7 +654,7 @@ fn test_type_1_r1_above_r0_repeats_last_latched_row_after_first_row() {
 
     for (register, value) in CPC_DEFAULTS
         .iter()
-        .chain([(1, 63 + 1), (12, 0xbe), (13, 0xef)].iter())
+        .chain([(1, 63 + 1), (12, 0x12), (13, 0x34)].iter())
     {
         crtc.write_byte(0xbc00, *register);
         crtc.write_byte(0xbd00, *value);
@@ -673,7 +673,7 @@ fn test_type_1_r1_above_r0_repeats_last_latched_row_after_first_row() {
 
         if crtc.c0_horizontal_counter == 0 {
             if crtc.c4_character_row_counter == 0 {
-                assert_eq!(crtc.video_memory_address, 0xbeef)
+                assert_eq!(crtc.video_memory_address, 0x1234)
             } else {
                 assert_eq!(
                     crtc.video_memory_address,
@@ -744,7 +744,7 @@ fn test_type_2_vma_prime_is_loaded_from_r12_r13_at_c0_equal_r1_on_last_line() {
     let mut crtc = CrtController::<Type2>::default();
     let mut clock = MasterClock::default();
 
-    for (register, value) in CPC_DEFAULTS.iter().chain([(12, 0xbe), (13, 0xef)].iter()) {
+    for (register, value) in CPC_DEFAULTS.iter().chain([(12, 0x12), (13, 0x34)].iter()) {
         crtc.write_byte(0xbc00, *register);
         crtc.write_byte(0xbd00, *value);
     }
@@ -758,7 +758,7 @@ fn test_type_2_vma_prime_is_loaded_from_r12_r13_at_c0_equal_r1_on_last_line() {
             && crtc.c4_character_row_counter == crtc.registers[Register::R4VerticalTotal]
             && crtc.c9_scan_line_counter == crtc.registers[Register::R9MaximumRasterAddress];
 
-        assert_eq!(crtc.video_memory_address_initial == 0xbeef, frame_end);
+        assert_eq!(crtc.video_memory_address_initial == 0x1234, frame_end);
 
         if frame_end {
             break;
@@ -777,7 +777,7 @@ fn test_type_2_vma_prime_is_loaded_from_r12_r13_at_c0_equal_r1_on_last_line() {
         }
     }
 
-    assert_eq!(crtc.video_memory_address, 0xbeef);
+    assert_eq!(crtc.video_memory_address, 0x1234);
 }
 
 #[test]
