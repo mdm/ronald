@@ -170,7 +170,6 @@ where
     registers: RegisterFile,
     selected_register: u8,
     c0_horizontal_counter: u8,
-    c3l_horizontal_sync_width_counter: u8,
     c4_character_row_counter: u8,
     c9_scan_line_counter: u8,
     video_memory_address: u16,
@@ -284,13 +283,14 @@ where
         if self.active_hsync_characters > 0 {
             self.active_hsync_characters += 1;
             if self.active_hsync_characters > 16 {
-                if I::hsync_width(self) == 16 {
+                if I::hsync_width(self) == 16 && !I::hsync_continues(self) {
                     self.active_hsync_characters = 0;
                 } else {
                     self.active_hsync_characters = 1;
                 }
             }
-            if self.active_hsync_characters == I::hsync_width(self) + 1 {
+            if self.active_hsync_characters == I::hsync_width(self) + 1 && !I::hsync_continues(self)
+            {
                 self.active_hsync_characters = 0;
             }
         } else if I::hsync_width(self) > 0
@@ -538,6 +538,10 @@ trait CrtControllerImpl: Default {
 
     fn hsync_width(crtc: &CrtController<Self>) -> u8;
 
+    fn hsync_continues(crtc: &CrtController<Self>) -> bool {
+        common::hsync_continues(crtc)
+    }
+
     fn update_hsync_output(_crtc: &mut CrtController<Self>) {
         // Default implementation does nothing: the HSYNC output is not delayed
     }
@@ -726,10 +730,19 @@ mod common {
     {
         crtc.active_hsync_characters != 0
     }
+
+    pub(super) fn hsync_continues<I>(crtc: &CrtController<I>) -> bool
+    where
+        I: CrtControllerImpl,
+    {
+        crtc.c0_horizontal_counter == crtc.registers[Register::R2HorizontalSyncPosition]
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct Type0 {}
+struct Type0 {
+    hsync_characters_before_step: u8,
+}
 
 impl Type0 {
     const fn generate_read_masks() -> [u8; 18] {
@@ -756,6 +769,34 @@ impl Type0 {
 impl CrtControllerImpl for Type0 {
     const READ_MASKS: [u8; 18] = Self::generate_read_masks();
     const WRITE_MASKS: [u8; 18] = Self::generate_write_masks();
+
+    fn write_register(crtc: &mut CrtController<Self>, value: u8) {
+        let old_width = Self::hsync_width(crtc);
+
+        common::write_register(crtc, value);
+
+        if let Ok(Register::R3HorizontalAndVerticalSyncWidths) =
+            Self::resolve_selected_register_write(crtc)
+        {
+            let hsync_ended_here =
+                crtc.impl_.hsync_characters_before_step > 0 && crtc.active_hsync_characters == 0;
+            let hsync_starts_here = Self::hsync_width(crtc) > 0
+                && crtc.c0_horizontal_counter == crtc.registers[Register::R2HorizontalSyncPosition];
+            if hsync_ended_here && hsync_starts_here {
+                crtc.active_hsync_characters = old_width + 1;
+            }
+        }
+    }
+
+    fn update_hsync_output(crtc: &mut CrtController<Self>) {
+        // The HSYNC output is not delayed, but the state before the step is needed to detect an HSYNC that ended on
+        // the current character (see write_register).
+        crtc.impl_.hsync_characters_before_step = crtc.active_hsync_characters;
+    }
+
+    fn hsync_continues(_crtc: &CrtController<Self>) -> bool {
+        false
+    }
 
     fn update_border_r6_condition(crtc: &mut CrtController<Self>) {
         common::update_border_r6_condition_type_02(crtc);
@@ -877,6 +918,26 @@ impl CrtControllerImpl for Type1 {
         } else if crtc.impl_.border_cancellable {
             crtc.border_r6_condition = false;
         }
+    }
+
+    fn hsync_continues(crtc: &CrtController<Self>) -> bool {
+        let continues = common::hsync_continues(crtc);
+        if continues {
+            // TODO: Revisit this. At an emulation granularity of 1us the Gate Array would not
+            // pick this up without special handling. Rethink when bus-centric chip-to-chip
+            // communication has been implemented. For now both events occur at the same tick
+            // and the hsync pin stays active.
+            crtc.emit_debug_event(
+                CrtcDebugEvent::HorizontalSync { enabled: false },
+                crtc.master_clock,
+            );
+            crtc.emit_debug_event(
+                CrtcDebugEvent::HorizontalSync { enabled: true },
+                crtc.master_clock,
+            );
+        }
+
+        continues
     }
 
     fn hsync_width(crtc: &CrtController<Self>) -> u8 {

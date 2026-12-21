@@ -1,3 +1,5 @@
+use crate::debug::event::{CrtcDebugEvent, DebugEvent};
+use crate::debug::{DebugSource, EventSubscription};
 use crate::system::clock::MasterClock;
 
 use super::*;
@@ -450,52 +452,377 @@ fn test_type_1_r3_set_to_zero_during_hsync_cancels_hsync() {
 }
 
 #[test]
-#[ignore]
 fn test_type_all_r2_update_during_hsync_does_not_restart_hsync() {
     // ACCC 15.1, 15.3.1: C0=R2 is ignored while an HSYNC is in progress.
-    todo!()
+
+    for crtc in &mut crtcs!(All) {
+        let mut clock = MasterClock::default();
+
+        for (register, value) in CPC_DEFAULTS {
+            crtc.write_byte(0xbc00, *register);
+            crtc.write_byte(0xbd00, *value);
+        }
+
+        loop {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if crtc.read_horizontal_sync() {
+                break;
+            }
+        }
+
+        let mut hsync_width = 1;
+
+        for _ in 0..7 {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if !crtc.read_horizontal_sync() {
+                break;
+            }
+
+            hsync_width += 1;
+        }
+
+        crtc.write_byte(0xbc00, 2);
+        #[allow(clippy::identity_op)]
+        crtc.write_byte(0xbd00, 46 + 10);
+
+        loop {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if !crtc.read_horizontal_sync() {
+                break;
+            }
+
+            hsync_width += 1;
+        }
+
+        assert_eq!(hsync_width, 14);
+    }
 }
 
 #[test]
-#[ignore]
 fn test_type_0_hsync_is_not_retriggered_when_it_ends_on_c0_equal_r2() {
     // ACCC 15.3.1: two HSYNCs cannot be contiguous on type 0 if R3l was not modified on that position.
-    todo!()
+
+    let mut crtc = CrtController::<Type0>::default();
+    let mut clock = MasterClock::default();
+
+    for (register, value) in CPC_DEFAULTS {
+        crtc.write_byte(0xbc00, *register);
+        crtc.write_byte(0xbd00, *value);
+    }
+
+    loop {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        if crtc.read_horizontal_sync() {
+            break;
+        }
+    }
+
+    let mut hsync_width = 1;
+
+    for _ in 0..7 {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        if !crtc.read_horizontal_sync() {
+            break;
+        }
+
+        hsync_width += 1;
+    }
+
+    crtc.write_byte(0xbc00, 2);
+    crtc.write_byte(0xbd00, 46 + 14);
+
+    loop {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        if !crtc.read_horizontal_sync() {
+            break;
+        }
+
+        hsync_width += 1;
+    }
+
+    assert_eq!(hsync_width, 14);
+
+    loop {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        assert!(!crtc.read_horizontal_sync());
+
+        if crtc.c0_horizontal_counter == 0 {
+            break;
+        }
+    }
 }
 
 #[test]
-#[ignore]
 fn test_type_0_hsync_restarts_without_c3_reset_when_r3_modified_where_it_ends_on_c0_equal_r2() {
     // ACCC 15.3.3: if R3l is changed on the position C0=R2+R3l where C0 equals R2 again,
     // a new HSYNC starts without C3l being reset.
-    todo!()
+
+    let mut crtc = CrtController::<Type0>::default();
+    let mut clock = MasterClock::default();
+
+    for (register, value) in CPC_DEFAULTS {
+        crtc.write_byte(0xbc00, *register);
+        crtc.write_byte(0xbd00, *value);
+    }
+
+    loop {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        if crtc.read_horizontal_sync() {
+            break;
+        }
+    }
+
+    let mut hsync_width = 1;
+
+    for _ in 0..7 {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        if !crtc.read_horizontal_sync() {
+            break;
+        }
+
+        hsync_width += 1;
+    }
+
+    crtc.write_byte(0xbc00, 2);
+    crtc.write_byte(0xbd00, 46 + 14);
+
+    loop {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        if !crtc.read_horizontal_sync() {
+            break;
+        }
+
+        hsync_width += 1;
+    }
+
+    assert_eq!(hsync_width, 14);
+    assert_eq!(crtc.c0_horizontal_counter, 46 + 14);
+
+    crtc.write_byte(0xbc00, 3);
+    crtc.write_byte(0xbd00, 128 + 1);
+
+    assert!(crtc.read_horizontal_sync());
+    hsync_width += 1;
+
+    loop {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        if !crtc.read_horizontal_sync() {
+            break;
+        }
+
+        hsync_width += 1;
+    }
+
+    assert_eq!(hsync_width, 16 + 1);
+    assert_eq!(crtc.c0_horizontal_counter, 46 + 14 + 3);
 }
 
 #[test]
-#[ignore]
 fn test_type_124_c3_overflows_when_c0_equals_r2_at_end_of_hsync() {
     // ACCC 15.3.1, 15.3.4, 15.3.5: if C0=R2 on C0=R2+R3l, C3l keeps counting to 15, wraps and the HSYNC lasts until it
     // reaches R3l again.
-    todo!()
+
+    for crtc in &mut crtcs!(Type1, Type2, Type4) {
+        let mut clock = MasterClock::default();
+
+        for (register, value) in CPC_DEFAULTS {
+            crtc.write_byte(0xbc00, *register);
+            crtc.write_byte(0xbd00, *value);
+        }
+
+        loop {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if crtc.read_horizontal_sync() {
+                break;
+            }
+        }
+
+        let mut hsync_width = 1;
+
+        for _ in 0..7 {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if !crtc.read_horizontal_sync() {
+                break;
+            }
+
+            hsync_width += 1;
+        }
+
+        crtc.write_byte(0xbc00, 2);
+        crtc.write_byte(0xbd00, 46 + 14);
+
+        loop {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if !crtc.read_horizontal_sync() {
+                break;
+            }
+
+            hsync_width += 1;
+        }
+
+        assert_eq!(hsync_width, 16 + 14);
+    }
 }
 
 #[test]
-#[ignore]
 fn test_type_1_overflowed_hsync_briefly_drops_before_continuing() {
     // ACCC 15.3.4: type 1 ends the HSYNC for an instant and immediately raises it again; type 2 keeps it high.
-    todo!()
+
+    // TODO: The drop is far shorter than a step, so the output stays active and only the edges are reported.
+    // Revisit this once chip-to-chip communication is more accurate (i.e bus-centric).
+
+    let mut crtc = CrtController::<Type1>::default();
+    let mut clock = MasterClock::default();
+
+    for (register, value) in CPC_DEFAULTS {
+        crtc.write_byte(0xbc00, *register);
+        crtc.write_byte(0xbd00, *value);
+    }
+
+    loop {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        if crtc.read_horizontal_sync() {
+            break;
+        }
+    }
+
+    for _ in 0..7 {
+        crtc.step(clock.current());
+        clock.step(16);
+    }
+
+    crtc.write_byte(0xbc00, 2);
+    crtc.write_byte(0xbd00, 46 + 14);
+
+    let mut subscription = EventSubscription::new(DebugSource::Crtc);
+    let hsync_edges = |subscription: &mut EventSubscription| {
+        let mut edges = Vec::new();
+        subscription.with_events(|record| {
+            if let DebugEvent::Crtc(CrtcDebugEvent::HorizontalSync { enabled }) = record.event {
+                edges.push(enabled);
+            }
+        });
+        edges
+    };
+
+    loop {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        assert!(crtc.read_horizontal_sync());
+
+        if crtc.c0_horizontal_counter == 46 + 14 {
+            break;
+        }
+    }
+
+    assert_eq!(hsync_edges(&mut subscription), vec![false, true]);
+
+    crtc.step(clock.current());
+    clock.step(16);
+
+    assert!(crtc.read_horizontal_sync());
+    assert!(hsync_edges(&mut subscription).is_empty());
 }
 
 #[test]
-#[ignore]
-fn test_type_0_one_us_lines_with_r2_zero_trigger_hsync_every_third_us() {
-    // ACCC 15.3.2: with R0=0, R2=0, R3=1, type 0 skips the HSYNC on the 2nd C0=0 and starts the next on the 3rd.
-    todo!()
+fn test_type_0_one_us_lines_with_r2_zero_trigger_hsync_every_second_us() {
+    // ACCC 15.3.2: with R0=0, R2=0, R3=1, type 0 can't retrigger the HSYNC on the C0=0 where it ends, so it is active
+    // every second µs.
+
+    let mut crtc = CrtController::<Type0>::default();
+    let mut clock = MasterClock::default();
+
+    for (register, value) in CPC_DEFAULTS.iter().chain([(0, 0), (2, 0), (3, 1)].iter()) {
+        crtc.write_byte(0xbc00, *register);
+        crtc.write_byte(0xbd00, *value);
+    }
+
+    loop {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        if crtc.read_horizontal_sync() {
+            break;
+        }
+    }
+
+    let mut hsync_width = 1;
+
+    for _ in 0..7 {
+        crtc.step(clock.current());
+        clock.step(16);
+
+        if crtc.read_horizontal_sync() {
+            hsync_width += 1;
+        }
+    }
+
+    assert_eq!(hsync_width, 4);
 }
 
 #[test]
-#[ignore]
 fn test_type_124_one_us_lines_with_r2_zero_give_infinite_hsync() {
     // ACCC 15.3.2: with R0=0, R2=0, R3=1, the HSYNC never ends; C3l overflows again and again.
-    todo!()
+
+    for crtc in &mut crtcs!(Type1, Type2, Type4) {
+        let mut clock = MasterClock::default();
+
+        for (register, value) in CPC_DEFAULTS.iter().chain([(0, 0), (2, 0), (3, 1)].iter()) {
+            crtc.write_byte(0xbc00, *register);
+            crtc.write_byte(0xbd00, *value);
+        }
+
+        loop {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if crtc.read_horizontal_sync() {
+                break;
+            }
+        }
+
+        let mut hsync_width = 1;
+
+        for _ in 0..7 {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if crtc.read_horizontal_sync() {
+                hsync_width += 1;
+            }
+        }
+
+        assert_eq!(hsync_width, 8);
+    }
 }
