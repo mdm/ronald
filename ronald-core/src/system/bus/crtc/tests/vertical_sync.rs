@@ -2,25 +2,119 @@ use crate::system::clock::MasterClock;
 
 use super::*;
 
+// TODO: with better accuracy of GA emulation, add R7.JIT tests
+
 #[test]
-#[ignore]
 fn test_type_all_vsync_starts_when_c4_reaches_r7() {
     // ACCC 6.1.2, 7.2, 16.1: VSYNC starts when C4 becomes R7.
-    todo!()
+
+    for crtc in &mut crtcs!(Type0, Type4) {
+        let mut clock = MasterClock::default();
+
+        for (register, value) in CPC_DEFAULTS {
+            crtc.write_byte(0xbc00, *register);
+            crtc.write_byte(0xbd00, *value);
+        }
+
+        loop {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            if dispatch!(crtc, crtc => crtc.c4_character_row_counter == crtc.registers[Register::R7VerticalSyncPosition])
+            {
+                break;
+            }
+
+            assert!(!crtc.read_vertical_sync());
+        }
+
+        assert!(crtc.read_vertical_sync());
+    }
 }
 
 #[test]
-#[ignore]
 fn test_type_all_vsync_starts_at_c0_zero_when_c4_becomes_r7() {
     // ACCC 16.4.1, 16.4.4: when C4 becomes R7 on C0=0, the VSYNC starts on C0=0.
-    todo!()
+
+    for crtc in &mut crtcs!(All) {
+        let mut clock = MasterClock::default();
+
+        for (register, value) in CPC_DEFAULTS {
+            crtc.write_byte(0xbc00, *register);
+            crtc.write_byte(0xbd00, *value);
+        }
+
+        let (r0, r7, r9) = dispatch!(crtc, crtc => (
+            crtc.registers[Register::R0HorizontalTotal],
+            crtc.registers[Register::R7VerticalSyncPosition],
+            crtc.registers[Register::R9MaximumRasterAddress],
+        ));
+
+        loop {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            let (c0, c9, c4) = dispatch!(crtc, crtc => (
+                crtc.c0_horizontal_counter,
+                crtc.c9_scan_line_counter,
+                crtc.c4_character_row_counter,
+            ));
+            if c4 == r7 - 1 && c9 == r9 && c0 == r0 {
+                break;
+            }
+
+            assert!(!crtc.read_vertical_sync());
+        }
+
+        assert!(!crtc.read_vertical_sync());
+
+        crtc.step(clock.current());
+        clock.step(16);
+
+        let (c0, c9, c4) = dispatch!(crtc, crtc => (
+            crtc.c0_horizontal_counter,
+            crtc.c9_scan_line_counter,
+            crtc.c4_character_row_counter,
+        ));
+        assert_eq!((c0, c9, c4), (0, 0, r7));
+        assert!(crtc.read_vertical_sync());
+    }
 }
 
 #[test]
-#[ignore]
 fn test_type_all_vsync_length_is_counted_on_c0_zero() {
-    // ACCC 16.1: VSYNC lines are counted each time C0=0.
-    todo!()
+    // ACCC 16.1: VSYNC lines are counted each time C0=0, so a VSYNC of N lines starts and ends on C0=0
+    // and lasts N*(R0+1) µs.
+
+    for crtc in &mut crtcs!(All) {
+        let mut clock = MasterClock::default();
+
+        for (register, value) in CPC_DEFAULTS {
+            crtc.write_byte(0xbc00, *register);
+            crtc.write_byte(0xbd00, *value);
+        }
+
+        let mut vsync_length = 0;
+        let mut vsync_was = crtc.read_vertical_sync();
+        // Run one full frame
+        for _ in 0..(39 * 8 * 64) {
+            crtc.step(clock.current());
+            clock.step(16);
+
+            let vsync = crtc.read_vertical_sync();
+            if vsync != vsync_was {
+                // VSYNC starts and ends on C0=0.
+                assert_eq!(dispatch!(crtc, crtc => crtc.c0_horizontal_counter), 0);
+            }
+            if vsync {
+                vsync_length += 1;
+            }
+            vsync_was = vsync;
+        }
+
+        let vsync_lines = dispatch!(crtc, crtc => CrtControllerImpl::vsync_length(crtc) as usize);
+        assert_eq!(vsync_length, vsync_lines * 64);
+    }
 }
 
 #[test]
