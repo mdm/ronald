@@ -6,7 +6,7 @@ use crate::constants::{HARDWARE_COLORS, SCREEN_BUFFER_HEIGHT, SCREEN_BUFFER_WIDT
 // virtual frame buffer, includes hsync and vsync
 const VIRTUAL_BUFFER_WIDTH: usize = 64 * 16;
 const VIRTUAL_BUFFER_HEIGHT: usize = 39 * 16;
-const BORDER_WIDTH: usize = 4 * 16;
+const BORDER_WIDTH: usize = 3 * 16; // not 4 because of 1us delay between address generation and display
 const BORDER_HEIGHT: usize = 4 * 16;
 const FRAME_LENGTH: usize = VIRTUAL_BUFFER_WIDTH * VIRTUAL_BUFFER_HEIGHT;
 
@@ -150,5 +150,66 @@ mod tests {
                 .all(|&byte| byte == 0),
             "the spare row is written beyond the wrapped tail"
         );
+    }
+
+    #[derive(Default)]
+    struct LastFrame(Vec<u8>);
+
+    impl VideoSink for LastFrame {
+        fn draw_frame(&mut self, buffer: &[u8]) {
+            self.0 = buffer.to_vec();
+        }
+    }
+
+    #[test]
+    fn the_firmware_frame_is_centered_for_both_hsync_timings() {
+        const BLACK: u8 = 20;
+        const BORDER: u8 = 4;
+        const PEN: u8 = 11;
+
+        // With the firmware's R0=63, R1=40, R2=46 and R3=14, the gate array
+        // displays C0=0..39 in slots 1..40, one µs after the CRTC addressed
+        // them. HSYNC blacks out 14 slots right away: from slot 46 on CRTCs
+        // 0, 1 and 2, and from slot 47 on CRTC 4, whose ASIC delays HSYNC.
+        for hsync_start in [46, 47] {
+            let slot_color = |slot: usize| {
+                if (hsync_start..hsync_start + 14).contains(&slot) {
+                    BLACK
+                } else if (1..=40).contains(&slot) {
+                    PEN
+                } else {
+                    BORDER
+                }
+            };
+
+            let mut screen = Screen::default();
+            let mut video = LastFrame::default();
+            screen.trigger_vsync(&mut video);
+            for _ in 0..(FRAME_LENGTH / VIRTUAL_BUFFER_WIDTH / 2) {
+                for slot in 0..64 {
+                    screen.write(&[slot_color(slot); 16]);
+                }
+            }
+            screen.trigger_vsync(&mut video);
+
+            // Every row shows 4 characters of border on either side of the
+            // 40 displayed characters.
+            let expected = |x: usize| {
+                if (4 * 16..44 * 16).contains(&x) {
+                    HARDWARE_COLORS[PEN as usize]
+                } else {
+                    HARDWARE_COLORS[BORDER as usize]
+                }
+            };
+            for (row, pixels) in video.0.as_chunks::<ROW_LENGTH>().0.iter().enumerate() {
+                for (x, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+                    assert_eq!(
+                        *pixel,
+                        expected(x),
+                        "unexpected color at x={x}, row={row} (HSYNC from slot {hsync_start})"
+                    );
+                }
+            }
+        }
     }
 }
